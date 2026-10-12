@@ -39,8 +39,7 @@ add_executable(bc-v0
         main.c
         kernel/kernel.c
         kernel/content_switcher.S
-        kernel/task.c
-        tasks/tasks.c
+        kernel/tasks.c
         )
 
 pico_set_program_name(bc-v0 "bc-v0")
@@ -52,7 +51,8 @@ pico_enable_stdio_usb(bc-v0 0)
 
 # Add the standard library to the build
 target_link_libraries(bc-v0
-        pico_stdlib)
+        pico_stdlib
+        hardware_exception)
 
 # Add the standard include files to the build
 target_include_directories(bc-v0 PRIVATE

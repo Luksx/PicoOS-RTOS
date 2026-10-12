@@ -1,16 +1,28 @@
 #include "include/kernel.h"
 #include "include/tasks.h"
 #include <hardware/regs/m0plus.h>
+#include <hardware/exception.h>
+
+#define RTOS_PENDSV_PRIORITY  PICO_LOWEST_EXCEPTION_PRIORITY  // 0xff -> effective 0xc0
+#define RTOS_SYSTICK_PRIORITY 0x80
+
 #include <hardware/structs/scb.h>
 #include <hardware/timer.h>
 #include <pico/types.h>
+#include <stddef.h>
+#include <stdint.h>
 
 #define TICK_US 1000u
-#define TIMER_ALARM_NUM 0
+#define TICK_ALARM_NUM 0
 #define MAX_TASKS 3
+#define DEFAULT_TIME_SLICE 10
 #define TASK_STACK_WORDS 256
 
+
+
+
 static uint64_t next_tick;
+static volatile uint64_t system_tick;
 
 
 static task_t * task_list[MAX_TASKS];
@@ -55,14 +67,6 @@ void context_switch(task_t *old, task_t *new)
     current_task = new;
 };
 
-
-
-
-
-
-
-
-
 void scheduler_select_next()
 {
     //Round robin
@@ -71,9 +75,12 @@ void scheduler_select_next()
     for(size_t i = index; i<task_count; i++)
     {
         task_t *check = task_list[i];
+        if(check==task_list[0]) continue;
         if(check->task_state == TASK_READY)
         {
             winner = check;
+            if(winner != NULL)
+            break;
         }
     }
     if(winner == NULL)
@@ -81,7 +88,7 @@ void scheduler_select_next()
         current_task = task_list[0];
     }
 
-
+    current_task = winner;
     /*
     //====== some priority thingy idk ====
     task_t *highest_priority = NULL;
@@ -99,9 +106,13 @@ void scheduler_select_next()
     */
 }
 
-void start_first_task(){
+void start_first_task_kernel(){
     //Manually loads IDLE task
-    load(task_list[0]->task_entry, NULL);
+    current_task=task_list[0];
+    start_first_task();
+
+    __builtin_unreachable();
+    
 }
 
 void task_exit(void)
@@ -112,6 +123,9 @@ void task_exit(void)
         printf("IDLE TASK FAILED");
     }
 }
+
+
+
 
 
 /*
@@ -165,9 +179,9 @@ void task_init(
     hw[3] = 0;   //R3
     
     hw[4] = 0;   //R12
-    hw[5] = (uintptr_t)task_exit; //LR - function exit pointer
+    hw[5] = (uintptr_t)task_exit | 1u; //LR - function exit pointer
 
-    hw[6] = (uintptr_t)task_entry; //PC - function entry pointer
+    hw[6] = (uintptr_t)task_entry | 1u; //PC - function entry pointer
     hw[7] = XPSR_THUMB_BIT; // XPSR - thumb bit
 
 
@@ -188,15 +202,37 @@ void task_init(
  
 */
 
+void task_delay(uint32_t ticks)
+{
+    current_task->task_state=TASK_SLEEP;
+    current_task->wake_tick = system_tick + ticks;
+}
+
 void rtos_tick()
 {
-    //Interrupt
+    system_tick++;
 
-    scb_hw->icsr = M0PLUS_ICSR_PENDSVSET_BITS;
-    __dsb();
-    __isb();
 
-    //Context switch should be done now
+    for(size_t i = 0; i<task_count; i++)
+    {
+        task_t * task = task_list[i];
+        if (task->task_state==TASK_SLEEP && task->wake_tick >= system_tick) {
+            task->task_state=TASK_READY;
+        }
+    }
+
+
+    //Interrupt if a switch
+    if(current_task->time_slices > 0)
+    current_task->time_slices--;
+    else
+    {
+        scb_hw->icsr = M0PLUS_ICSR_PENDSVSET_BITS;
+        __dsb();
+        __isb();
+    }
+
+    //Context switch should be checked and done now
     /*
     
     IDK do some work here
@@ -204,10 +240,9 @@ void rtos_tick()
     */
     //Setup next alarm
     next_tick += TICK_US;
-    hardware_alarm_set_target(TIMER_ALARM_NUM, from_us_since_boot(next_tick));
+    hardware_alarm_set_target(TICK_ALARM_NUM, from_us_since_boot(next_tick));
     
 }
-
 
 /*
  ==================== TIMER INIIT ==================== 
@@ -229,16 +264,16 @@ static void timer_callback(uint alarm_num)
 
 
 
-void timer_init(void)
+void tick_init(void)
 {
-
+    system_tick = 0;
     //claims the hardware timer
-    hardware_alarm_claim(TIMER_ALARM_NUM);
-    hardware_alarm_set_callback(TIMER_ALARM_NUM, timer_callback);
+    hardware_alarm_claim(TICK_ALARM_NUM);
+    hardware_alarm_set_callback(TICK_ALARM_NUM, timer_callback);
     
     //Setup first alarm
     next_tick += time_us_64() + TICK_US;
-    hardware_alarm_set_target(TIMER_ALARM_NUM, from_us_since_boot(next_tick));
+    hardware_alarm_set_target(TICK_ALARM_NUM, from_us_since_boot(next_tick));
 
 }
 
@@ -247,11 +282,34 @@ void timer_init(void)
 //Sets up the kernel and scheduler system
 void kernel_init()
 {
+    
     gpio_init(LED_PIN);
     gpio_set_dir(LED_PIN, GPIO_OUT);
 
-
+    
     stdio_init_all();
+
+
+        bool ok = exception_set_priority(
+        PENDSV_EXCEPTION,
+        RTOS_PENDSV_PRIORITY
+    );
+
+    (void)ok;
+
+    /*
+     * SysTick normally drives the RTOS tick and requests a switch.
+     */
+    exception_set_priority(
+        SYSTICK_EXCEPTION,
+        RTOS_SYSTICK_PRIORITY
+    );
+
+    /*
+     * Install the PendSV handler on the current core.
+     */
+
+
 
     task_init(
         &IDLE_block,
@@ -282,4 +340,20 @@ void kernel_init()
     scheduler_init_task(&task_A_block);
     scheduler_init_task(&task_B_block);
 
+}
+
+/*
+ ==================== SOME APIs ==================== 
+
+
+
+ 
+*/
+
+
+
+
+uint32_t get_TICK()
+{
+    return system_tick;
 }

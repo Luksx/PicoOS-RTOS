@@ -10,12 +10,10 @@
 
 int main()
 {
- 
     kernel_init();
-    start_first_task();
-
+    tick_init();
+    start_first_task_kernel();
     while (true) {
         printf("ERORR main loop\n");
     }
 }
-

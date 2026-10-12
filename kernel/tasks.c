@@ -1,4 +1,6 @@
 #include "include/tasks.h"
+#include "include/kernel.h"
+#include <hardware/gpio.h>
 
 
 void task_a(void *argument)
@@ -6,10 +8,8 @@ void task_a(void *argument)
     while(1){
 
         printf("TASK A IN PROGRESS\n==================\n");
-        gpio_put(LED_PIN, 1);
-        sleep_ms(1000);
-        gpio_put(LED_PIN, 0);
-        sleep_ms(1000);
+        gpio_put(LED_PIN, !gpio_get(LED_PIN));
+        task_delay(1000); // 1000 ticks == 1 sec
     }
 }
 
@@ -30,9 +30,9 @@ void task_b(void *argument)
         printf("Uptime      : %lu ms\n", (unsigned long)uptime_ms);
         printf("Core        : %lu\n", (unsigned long)core);
         printf("CPU clock   : %lu kHz\n", (unsigned long)clock_khz);
+        printf("Tick counter : %i",get_TICK());
         //task_yield()
     }   
-    return;
 }
 
 void IDLE_TASK(void * argument)
