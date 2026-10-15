@@ -1,7 +1,8 @@
 #include "include/kernel.h"
-#include "include/tasks.h"
+#include "user/tasks_api.h"
 #include <hardware/regs/m0plus.h>
 #include <hardware/exception.h>
+#include <stdio.h>
 
 #define RTOS_PENDSV_PRIORITY  PICO_LOWEST_EXCEPTION_PRIORITY  // 0xff -> effective 0xc0
 #define RTOS_SYSTICK_PRIORITY 0x80
@@ -14,32 +15,17 @@
 
 #define TICK_US 1000u
 #define TICK_ALARM_NUM 0
-#define MAX_TASKS 3
+
 #define DEFAULT_TIME_SLICE 10
-#define TASK_STACK_WORDS 256
-
-
 
 
 static uint64_t next_tick;
 static volatile uint64_t system_tick;
-
-
 static task_t * task_list[MAX_TASKS];
 static uint32_t task_count = 0;
-static uint32_t task_cursor = 0;
 
 task_t * volatile  current_task;
 static uint32_t next_task_id = 0;
-
-task_t task_A_block;
-static uint32_t task_A_stack[TASK_STACK_WORDS];
-
-task_t task_B_block;
-static uint32_t task_B_stack[TASK_STACK_WORDS];
-
-task_t IDLE_block;
-static uint32_t IDLE_stack[TASK_STACK_WORDS];
 
 
 
@@ -71,8 +57,7 @@ void scheduler_select_next()
 {
     //Round robin
     task_t *winner = NULL;
-    uint32_t index = task_cursor % task_count;
-    for(size_t i = index; i<task_count; i++)
+    for(size_t i = 0; i<task_count; i++)
     {
         task_t *check = task_list[i];
         if(check==task_list[0]) continue;
@@ -89,6 +74,8 @@ void scheduler_select_next()
     }
 
     current_task = winner;
+    current_task->task_state = TASK_RUNNING;
+    current_task->time_slices = DEFAULT_TIME_SLICE;
     /*
     //====== some priority thingy idk ====
     task_t *highest_priority = NULL;
@@ -124,10 +111,6 @@ void task_exit(void)
     }
 }
 
-
-
-
-
 /*
  ==================== INIT ==================== 
 
@@ -152,7 +135,7 @@ void task_init(
     uint32_t *stack_bottom,
     size_t stack_size_bytes,
     void *argument,
-    task_entry_t task_entry,
+    task_entry_t entry,
     uint32_t priority
 )
 {
@@ -161,8 +144,9 @@ void task_init(
     }
     task->stack_size_bytes = stack_size_bytes;
     task->id = next_task_id++;
+
     task->priority = priority;
-    task->task_entry = task_entry;
+    task->task_entry = available_tasks[task->id];
     task->stack_bottom = stack_bottom;
     task-> time_slices = DEFAULT_TIME_SLICE;
     task->task_state = TASK_READY;
@@ -181,7 +165,7 @@ void task_init(
     hw[4] = 0;   //R12
     hw[5] = (uintptr_t)task_exit | 1u; //LR - function exit pointer
 
-    hw[6] = (uintptr_t)task_entry | 1u; //PC - function entry pointer
+    hw[6] = (uintptr_t)task->task_entry | 1u; //PC - function entry pointer
     hw[7] = XPSR_THUMB_BIT; // XPSR - thumb bit
 
 
@@ -192,8 +176,11 @@ void task_init(
         sw[i] = 0;
     }
     task->stack_pointer = sw;
+
+    scheduler_init_task(task);
     
 };
+
 /*
  ==================== TICKS ==================== 
 
@@ -206,17 +193,36 @@ void task_delay(uint32_t ticks)
 {
     current_task->task_state=TASK_SLEEP;
     current_task->wake_tick = system_tick + ticks;
+
+    scb_hw->icsr = M0PLUS_ICSR_PENDSVSET_BITS;
+    __dsb();
+    __isb();
+
 }
+
+void reset_task()
+{
+
+}
+
+void task_yield()
+{
+    current_task->task_state = TASK_TERMINATED;
+        scb_hw->icsr = M0PLUS_ICSR_PENDSVSET_BITS;
+    __dsb();
+    __isb();
+}
+
 
 void rtos_tick()
 {
-    system_tick++;
+    
 
 
     for(size_t i = 0; i<task_count; i++)
     {
         task_t * task = task_list[i];
-        if (task->task_state==TASK_SLEEP && task->wake_tick >= system_tick) {
+        if (task->task_state==TASK_SLEEP && task->wake_tick <= system_tick) {
             task->task_state=TASK_READY;
         }
     }
@@ -240,6 +246,8 @@ void rtos_tick()
     */
     //Setup next alarm
     next_tick += TICK_US;
+    system_tick++;
+    //printf("NEXT TICK: %llu", next_tick);
     hardware_alarm_set_target(TICK_ALARM_NUM, from_us_since_boot(next_tick));
     
 }
@@ -297,48 +305,13 @@ void kernel_init()
 
     (void)ok;
 
-    /*
-     * SysTick normally drives the RTOS tick and requests a switch.
-     */
+    
     exception_set_priority(
         SYSTICK_EXCEPTION,
         RTOS_SYSTICK_PRIORITY
     );
-
-    /*
-     * Install the PendSV handler on the current core.
-     */
-
-
-
-    task_init(
-        &IDLE_block,
-        IDLE_stack,
-        sizeof(IDLE_stack),
-        NULL,
-        IDLE_TASK,
-        0);
-
-    //TASK INIT
-    task_init(
-        &task_A_block,
-        task_A_stack,
-        sizeof(task_A_stack),
-        NULL,
-        task_a,
-        0);
-
-    task_init(
-        &task_B_block,
-        task_B_stack,
-        sizeof(task_B_stack),
-        NULL,
-        task_b,
-        0);
-    
-    scheduler_init_task(&IDLE_block);
-    scheduler_init_task(&task_A_block);
-    scheduler_init_task(&task_B_block);
+    // init for all user defined task
+    task_init_all();
 
 }
 

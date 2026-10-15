@@ -5,8 +5,7 @@
 #include <stddef.h>
 
 #define XPSR_THUMB_BIT (1u << 24) //macro for the bit
-
-
+#define TASK_STACK_WORDS 256
 
 // TASK Setup
 
@@ -46,18 +45,10 @@ void task_init(
     uint32_t *stack_bottom,
     size_t stack_size_bytes,
     void *argument,
-    task_entry_t task_entry,
+    task_entry_t entry,
     uint32_t priority
 );
 
-/*
-typedef struct queue_item
-{
-    task_t * task_pointer;
-    task_t * next_task;
-} queue_item_t;
-
-*/
 
 extern task_t* volatile  current_task;
 
@@ -69,12 +60,16 @@ extern void start_first_task(void);
 uint32_t *get_PSP();
 
 void context_switch(task_t *old, task_t *new);
+void task_init_all();
 void scheduler_init_task(task_t *task);
 void scheduler_select_next(void);
 void start_first_task_kernel();
 
 void tick_init();
-void task_delay(uint32_t ticks); // Task sleep for number of ticks.
+// Task sleep for number of ticks.
+void task_delay(uint32_t ticks); 
+//Task gives up work
+void task_yield();
 
 uint32_t get_TICK();
 void kernel_init();
