@@ -25,14 +25,10 @@ extern uint32_t task_B_stack[TASK_STACK_WORDS];
 extern task_t IDLE_block;
 extern uint32_t IDLE_stack[TASK_STACK_WORDS];
 
-void task_a(void *argument);
-void task_b(void *argument);
-void task_c(void *argument);
-void IDLE_TASK(void * argument);
+void init_all_tasks();
 
-typedef void (*task_function_t)(void *);
-
-extern task_function_t const available_tasks[];
-
+void task_a();
+void task_b();
+void IDLE_TASK();
 
 #endif

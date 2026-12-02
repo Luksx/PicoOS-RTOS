@@ -4,7 +4,7 @@
 #include <hardware/exception.h>
 #include <stdio.h>
 
-#define RTOS_PENDSV_PRIORITY  PICO_LOWEST_EXCEPTION_PRIORITY  // 0xff -> effective 0xc0
+#define RTOS_PENDSV_PRIORITY  PICO_LOWEST_EXCEPTION_PRIORITY  // 0xff ->  0xc0
 #define RTOS_SYSTICK_PRIORITY 0x80
 
 #include <hardware/structs/scb.h>
@@ -22,12 +22,50 @@
 static uint64_t next_tick;
 static volatile uint64_t system_tick;
 static task_t * task_list[MAX_TASKS];
-static uint32_t task_count = 0;
+static size_t task_count = 0;
 
 task_t * volatile  current_task;
 static uint32_t next_task_id = 0;
 
 
+/*
+ ==================== IDLE TASK ==================== 
+
+
+
+ 
+*/
+
+void IDLE_TASK()
+{
+    while(1){
+        __wfi();
+    }
+}
+
+task_t IDLE_block;
+uint32_t IDLE_stack[TASK_STACK_WORDS];
+
+/*
+ ==================== QUEUE ==================== 
+
+
+    printf queue for tasks... so prints are not interrupted
+    == message buffer
+
+    TO DO
+ 
+*/
+
+void msg_load()
+{
+
+}
+
+void msg_print()
+{
+    
+}
 
 
 
@@ -35,39 +73,42 @@ static uint32_t next_task_id = 0;
 /*
  ==================== SCHEDULER ==================== 
 
-
+ předělat na FIFO
+ zajistit správný přepínání pro periodický úlohy
 
  
 */
-
-void context_switch(task_t *old, task_t *new)
-{
-    //Find Old stack pointer
-    uint32_t *sp = get_PSP();
-    //Save R4-R11
-    save(sp);
-    //Set old pointer to stack pointer
-    old->stack_pointer = sp;
-    //Load new task
-    load(new->task_entry, NULL);
-    current_task = new;
-};
-
 void scheduler_select_next()
 {
-    //Round robin
+    // Testovací vyber - nahodí se první ready
+
     task_t *winner = NULL;
-    for(size_t i = 0; i<task_count; i++)
+
+        for(size_t i = 1; i<task_count; i++)
     {
         task_t *check = task_list[i];
-        if(check==task_list[0]) continue;
         if(check->task_state == TASK_READY)
         {
             winner = check;
-            if(winner != NULL)
-            break;
         }
     }
+
+
+
+    /*
+    //bezprioritni Round robin
+    for(size_t i = 1; i<task_count; i++)
+    {
+    }
+    
+    
+    for(size_t i = 1; i<task_count; i++)
+    {
+        
+}
+
+    */
+
     if(winner == NULL)
     {
         current_task = task_list[0];
@@ -76,21 +117,9 @@ void scheduler_select_next()
     current_task = winner;
     current_task->task_state = TASK_RUNNING;
     current_task->time_slices = DEFAULT_TIME_SLICE;
-    /*
-    //====== some priority thingy idk ====
-    task_t *highest_priority = NULL;
-    for(size_t i = 0; i<ready_count; i++)
-    {
-        task_t *check = ready_tasks[i];
-        if(check->task_state == TASK_READY)
-        {
-            if(highest_priority == NULL || check->priority > highest_priority->priority)
-                highest_priority = check;
-        }
-    }
-    if(highest_priority != NULL)
-        current_task = highest_priority;
-    */
+
+
+    
 }
 
 void start_first_task_kernel(){
@@ -105,7 +134,12 @@ void start_first_task_kernel(){
 void task_exit(void)
 {
     current_task->task_state = TASK_TERMINATED;
-    load(task_list[0]->task_entry, NULL);
+
+    scb_hw->icsr = M0PLUS_ICSR_PENDSVSET_BITS;
+    __dsb();
+    __isb();
+
+
     while(1){
         printf("IDLE TASK FAILED");
     }
@@ -129,6 +163,37 @@ void scheduler_init_task(task_t *task)
     task_count++;
 }
 
+uint32_t * create_hw_frame(task_t *task, void * argument)
+{
+    uint32_t *stack_top = task->stack_bottom + task->stack_size_bytes / 4;
+
+    uint32_t *hw = stack_top - 8; //R0-R4 reserved space
+    
+    //Save arguments to R0-R3
+    hw[0] = (uintptr_t)argument; //R0
+    hw[1] = 0;   //R1
+    hw[2] = 0;   //R2
+    hw[3] = 0;   //R3
+    
+    hw[4] = 0;   //R12
+    hw[5] = (uintptr_t)task_exit | 1u; //LR - function exit pointer
+
+    hw[6] = (uintptr_t)task->task_entry | 1u; //PC - function entry pointer
+    hw[7] = XPSR_THUMB_BIT; // XPSR - thumb bit
+
+    return hw;
+}
+
+uint32_t * create_sw_frame(uint32_t * hw)
+{
+    uint32_t *sw = hw - 8;
+    for(size_t i = 0; i < 8; i++)
+    {
+        sw[i] = 0;
+    }
+    return sw;
+}
+
 //Task inicialization
 void task_init(
     task_t *task,
@@ -146,40 +211,56 @@ void task_init(
     task->id = next_task_id++;
 
     task->priority = priority;
-    task->task_entry = available_tasks[task->id];
+    task->task_entry = entry;
     task->stack_bottom = stack_bottom;
     task-> time_slices = DEFAULT_TIME_SLICE;
     task->task_state = TASK_READY;
+    task->task_type = TASK_REGULAR;
 
-
-    uint32_t *stack_top = task->stack_bottom + task->stack_size_bytes / 4;
-
-    uint32_t *hw = stack_top - 8; //R0-R4 reserved space
-    
-    //Save arguments to R0-R3
-    hw[0] = (uintptr_t)argument; //R0
-    hw[1] = 0;   //R1
-    hw[2] = 0;   //R2
-    hw[3] = 0;   //R3
-    
-    hw[4] = 0;   //R12
-    hw[5] = (uintptr_t)task_exit | 1u; //LR - function exit pointer
-
-    hw[6] = (uintptr_t)task->task_entry | 1u; //PC - function entry pointer
-    hw[7] = XPSR_THUMB_BIT; // XPSR - thumb bit
-
-
-    //R4-R11
-    uint32_t *sw = hw - 8;
-    for(size_t i = 0; i < 8; i++)
-    {
-        sw[i] = 0;
-    }
+    uint32_t * hw = create_hw_frame(task, argument);
+    uint32_t * sw = create_sw_frame(hw);
     task->stack_pointer = sw;
 
     scheduler_init_task(task);
     
 };
+
+
+void task_init_periodic(    
+    task_t *task,
+    uint32_t *stack_bottom,
+    size_t stack_size_bytes,
+    void *argument,
+    task_entry_t entry,
+    uint32_t priority,
+    uint64_t task_period
+)
+{
+         if (task == NULL || stack_bottom == NULL) {
+        return;
+    }
+    task->stack_size_bytes = stack_size_bytes;
+    task->id = next_task_id++;
+
+    task->priority = priority;
+    task->task_entry = entry;
+    task->stack_bottom = stack_bottom;
+    task->time_slices = DEFAULT_TIME_SLICE;
+    task->task_state = TASK_READY;
+
+    task->task_type = TASK_PERIODIC;
+    task->task_period = task_period;
+    task->last_period = 0;
+    task->time_req = 0;
+
+
+    uint32_t * hw = create_hw_frame(task, argument);
+    uint32_t * sw = create_sw_frame(hw);
+    task->stack_pointer = sw;
+
+    scheduler_init_task(task);
+}
+
 
 /*
  ==================== TICKS ==================== 
@@ -189,7 +270,15 @@ void task_init(
  
 */
 
-void task_delay(uint32_t ticks)
+void task_yield()
+{
+    current_task->task_state = TASK_TERMINATED;
+        scb_hw->icsr = M0PLUS_ICSR_PENDSVSET_BITS;
+    __dsb();
+    __isb();
+}
+
+void task_sleep(uint32_t ticks)
 {
     current_task->task_state=TASK_SLEEP;
     current_task->wake_tick = system_tick + ticks;
@@ -200,18 +289,7 @@ void task_delay(uint32_t ticks)
 
 }
 
-void reset_task()
-{
 
-}
-
-void task_yield()
-{
-    current_task->task_state = TASK_TERMINATED;
-        scb_hw->icsr = M0PLUS_ICSR_PENDSVSET_BITS;
-    __dsb();
-    __isb();
-}
 
 
 void rtos_tick()
@@ -310,8 +388,17 @@ void kernel_init()
         SYSTICK_EXCEPTION,
         RTOS_SYSTICK_PRIORITY
     );
+    task_init(
+        &IDLE_block,
+        IDLE_stack,
+        sizeof(IDLE_stack),
+        NULL,
+        IDLE_TASK,
+        0
+    );
+       
     // init for all user defined task
-    task_init_all();
+    init_all_tasks();
 
 }
 
@@ -326,7 +413,7 @@ void kernel_init()
 
 
 
-uint32_t get_TICK()
+uint64_t get_TICK()
 {
     return system_tick;
 }
