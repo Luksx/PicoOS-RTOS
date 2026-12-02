@@ -13,7 +13,8 @@ typedef enum{
     TASK_READY,
     TASK_RUNNING,
     TASK_SLEEP,
-    TASK_TERMINATED
+    TASK_TERMINATED,
+    TASK_WAITING
 } task_state_t;
 
 typedef enum{
@@ -77,6 +78,7 @@ void task_init_periodic(
 
 extern task_t* volatile  current_task;
 
+extern size_t setup_var;
 extern void start_first_task(void);
 
 void scheduler_init_task(task_t *task);
@@ -88,6 +90,8 @@ void tick_init();
 void task_sleep(uint32_t ticks); 
 //Task gives up work
 void task_yield();
+//Task to be terminated - done for runtime
+void task_terminate();
 
 uint64_t get_TICK();
 void kernel_init();

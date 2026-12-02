@@ -21,28 +21,39 @@ void task_a()
         printf("LED OFF\n");
         printf("TASK A WAKE TICK %llu\n", current_task->wake_tick);
         printf("SYSTEM TICK %llu\n", get_TICK());
-        task_yield();
+        task_terminate();
     }
 }
 
 void task_b()
 {
-    printf("System Clock Frequency is %d Hz\n", clock_get_hz(clk_sys));
-    printf("USB Clock Frequency is %d Hz\n", clock_get_hz(clk_usb));
-    
-    uint32_t uptime_us = time_us_64();
-    uint32_t uptime_ms = (uint32_t)(uptime_us / 1000u);
-    uint32_t clock_khz = clock_get_hz(clk_sys) / 1000u;
-    uint32_t core = get_core_num();
+    while (1) {
+        printf("System Clock Frequency is %d Hz\n", clock_get_hz(clk_sys));
+        printf("USB Clock Frequency is %d Hz\n", clock_get_hz(clk_usb));
+        
+        uint32_t uptime_us = time_us_64();
+        uint32_t uptime_ms = (uint32_t)(uptime_us / 1000u);
+        uint32_t clock_khz = clock_get_hz(clk_sys) / 1000u;
+        uint32_t core = get_core_num();
 
-    printf("\n--- RP2040 STATUS ---\n");
-    printf("Uptime      : %lu ms\n", (unsigned long)uptime_ms);
-    printf("Core        : %lu\n", (unsigned long)core);
-    printf("CPU clock   : %lu kHz\n", (unsigned long)clock_khz);
-    printf("Tick counter : %llu",get_TICK());
-    task_yield();
+        printf("\n--- RP2040 STATUS ---\n");
+        printf("Uptime      : %lu ms\n", (unsigned long)uptime_ms);
+        printf("Core        : %lu\n", (unsigned long)core);
+        printf("CPU clock   : %lu kHz\n", (unsigned long)clock_khz);
+        printf("Tick counter : %llu",get_TICK());
+        task_sleep(1000);
+    }
 }
 
+
+void task_c()
+{
+    printf("Example init task, runs once for runtime \n");
+    printf("Setting up A, B");
+    setup_var = 1; //Dočasné řešení... pak asi nějaký semafor
+    task_terminate();
+}
+/*
 void task_c() //periodic task
 {
     printf("System Clock Frequency is %d Hz\n", clock_get_hz(clk_sys));
@@ -52,7 +63,7 @@ void task_c() //periodic task
     uint32_t uptime_ms = (uint32_t)(uptime_us / 1000u);
     uint32_t clock_khz = clock_get_hz(clk_sys) / 1000u;
     uint32_t core = get_core_num();
-
+    
     printf("\n--- RP2040 STATUS ---\n");
     printf("Uptime      : %lu ms\n", (unsigned long)uptime_ms);
     printf("Core        : %lu\n", (unsigned long)core);
@@ -60,6 +71,7 @@ void task_c() //periodic task
     printf("Tick counter : %llu",get_TICK());
     task_yield();
 }
+*/
 
 
 
@@ -104,6 +116,14 @@ void init_all_tasks()
         task_b,
         0);
         
+    task_init(
+            &task_C_block,
+            task_C_stack,
+            sizeof(task_C_stack),
+            NULL,
+            task_c,
+            0);
+
         /*
         task_init_periodic(
             &task_C_block,

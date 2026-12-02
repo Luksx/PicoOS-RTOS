@@ -27,6 +27,8 @@ static size_t task_count = 0;
 task_t * volatile  current_task;
 static uint32_t next_task_id = 0;
 
+size_t setup_var = 0;
+
 
 /*
  ==================== IDLE TASK ==================== 
@@ -80,6 +82,27 @@ void msg_print()
 */
 void scheduler_select_next()
 {
+    //Current task je TASK_RUNNING
+    if (current_task != NULL &&
+    current_task != &IDLE_block &&
+    current_task->task_state == TASK_RUNNING) {
+    current_task->task_state = TASK_READY;
+    }
+
+
+    // Nějaký prep tasku? Pokud mají tasky volný rozhraní treba
+    //Dočasný řešení pro task C a nějaký příklad
+    if(setup_var == 0)
+    {
+        task_A_block.task_state = TASK_WAITING;
+        task_B_block.task_state = TASK_WAITING;
+    }
+    else if(setup_var == 1) {
+        task_A_block.task_state = TASK_READY;
+        task_B_block.task_state = TASK_READY;
+        setup_var = 2;
+    }
+
     // Testovací vyber - nahodí se první ready
 
     task_t *winner = NULL;
@@ -92,29 +115,16 @@ void scheduler_select_next()
             winner = check;
         }
     }
-
-
-
-    /*
-    //bezprioritni Round robin
-    for(size_t i = 1; i<task_count; i++)
-    {
-    }
     
-    
-    for(size_t i = 1; i<task_count; i++)
-    {
-        
-}
+    current_task = winner;
 
-    */
 
     if(winner == NULL)
     {
         current_task = task_list[0];
     }
 
-    current_task = winner;
+    
     current_task->task_state = TASK_RUNNING;
     current_task->time_slices = DEFAULT_TIME_SLICE;
 
@@ -271,6 +281,14 @@ void task_init_periodic(
 */
 
 void task_yield()
+{
+    current_task->task_state = TASK_READY;
+        scb_hw->icsr = M0PLUS_ICSR_PENDSVSET_BITS;
+    __dsb();
+    __isb();
+}
+
+void task_terminate()
 {
     current_task->task_state = TASK_TERMINATED;
         scb_hw->icsr = M0PLUS_ICSR_PENDSVSET_BITS;
